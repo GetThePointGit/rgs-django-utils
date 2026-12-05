@@ -177,3 +177,23 @@ jobs:
       - run: npx --yes --package @getthepointgit/dev-config@latest -- rgs-config check --dir . --strict
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GH_PAT_RGS_LIBS }}
+
+  test-ok:
+    # Eén vaste checknaam over alle jobs heen: de ruleset op main eist alleen
+    # deze check (waterworks#1013). always(): bij een gefaalde of geannuleerde
+    # job wordt deze job rood in plaats van overgeslagen; een overgeslagen
+    # check telt voor de ruleset als groen.
+    if: always()
+    needs: [gitleaks, run_unittest_tests, run_quality_tests, dev-config]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Alle jobs geslaagd?
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if ! echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' > /dev/null; then
+            echo "::error::niet alle jobs zijn geslaagd"
+            exit 1
+          fi
