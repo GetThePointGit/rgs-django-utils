@@ -52,10 +52,10 @@ postinstall = { depends-on = ["pre-commit-install"] }
 [dependencies]
 python = "3.12.*"  # gelijk aan de consumers en rgs-django-spatial
 GDAL = "*"
-geopandas = "1.0.*"
+geopandas = "1.1.*"
 numpy = "1.26.*"
 pandas = "2.2.*"
-shapely = "2.0.*"
+shapely = "2.1.*"
 psycopg = "3.2.*"
 pip = "*"
 
