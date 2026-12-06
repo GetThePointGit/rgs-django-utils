@@ -31,10 +31,10 @@ test_manage = 'python tests/manage.py'
 python = "3.12.*"
 
 GDAL = "*"
-geopandas = "1.0.*"
+geopandas = "1.1.*"
 numpy = "1.26.*"
 pandas = "2.2.*"
-shapely = "2.0.*"
+shapely = "2.1.*"
 
 python-dotenv = ">=1.1.0,<2"
 psycopg = "3.2.*"
