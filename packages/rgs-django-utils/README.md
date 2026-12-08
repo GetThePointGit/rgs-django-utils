@@ -46,11 +46,14 @@ for CI / production builds:
 
 # Dev: edits in ~/Documents/GitHub/rgs-django-utils/ show up immediately.
 [feature.dev.pypi-dependencies]
-rgs-django-utils = { path = "../rgs-django-utils", editable = true }
+rgs-django-utils = { path = "../rgs-django-utils/packages/rgs-django-utils", editable = true }
 
-# Prod / CI: reproducible pinned build from GitHub.
+# Prod / CI: reproducible pinned build from GitHub. The package lives in a
+# subdirectory of the repo (shared with rgs-django-spatial), hence
+# `subdirectory`. Tags have the form `<package>@<version>`; tags up to and
+# including v0.19.0 predate the move and need no `subdirectory`.
 [feature.prod.pypi-dependencies]
-rgs-django-utils = { git = "https://github.com/GetThePointGit/rgs-django-utils.git", tag = "v0.1.0" }
+rgs-django-utils = { git = "https://github.com/GetThePointGit/rgs-django-utils.git", tag = "rgs-django-utils@0.20.0", subdirectory = "packages/rgs-django-utils" }
 
 [environments]
 default = { features = ["dev"] }
@@ -419,11 +422,17 @@ root" so the IDE resolves cross-package imports.
 
 ### Run the tests
 
+The pixi workspace lives in the repo root and covers both packages
+(`packages/rgs-django-utils` and `packages/rgs-django-spatial`). The tasks
+run in the package directory; run pixi from anywhere inside the repo.
+
 Single Python/Django combination (fast):
 
 ```bash
-pixi run tests                            # pytest --cov=rgs_django_utils
-pixi run tests-verbose                    # adds -v
+pixi run tests-utils                      # pytest --cov=rgs_django_utils
+pixi run tests-utils-verbose              # adds -v
+pixi run tests                            # both packages
+cd packages/rgs-django-utils
 pixi run -- pytest tests/testapp -v
 pixi run -- pytest -k permission
 ```
@@ -436,9 +445,10 @@ Full matrix (every supported Python × Django combination, via tox):
 
 ```bash
 pixi run tox                              # every env in tox.ini
+cd packages/rgs-django-utils
 pixi run -- tox -e py3.12-django5.2       # one env
 pixi run -- tox -e py3.12-djangomain      # Django's main branch (next release)
-pixi run -- tox -e ruff                   # the lint-only env
+pixi run -- tox -e quality                # pre-commit, the lint gate of CI
 ```
 
 The `djangomain` envs install Django's `main` branch *after* the package
@@ -455,10 +465,10 @@ blocking a merge.
 pixi run style                            # sort-imports + format
 pixi run sort-imports                     # ruff check --select I --fix
 pixi run format                           # ruff format
-pixi run lint                             # ruff check ./rgs_django_utils
+pixi run lint                             # ruff check packages
 ```
 
-CI runs the `ruff` tox env on every push.
+CI runs the same checks through pre-commit (`pixi run quality`).
 
 ### Pre-commit hooks
 
@@ -479,8 +489,7 @@ env), so the ruff version is pinned via the `rev` in
 ### Build an installable artifact
 
 ```bash
-pixi run build                            # cleans dist/, builds wheel + sdist
-pixi run build-check                      # twine check dist/*
+pixi run build-utils                      # cleans dist/, builds wheel + sdist, twine check
 ```
 
 ## Publishing to PyPI
@@ -497,7 +506,7 @@ One-time setup:
 Test the release on Test PyPI first:
 
 ```bash
-pixi run publish-test
+pixi run publish-test-utils
 # Username: __token__
 # Password: <your Test PyPI token>
 
@@ -511,7 +520,7 @@ python -c "from rgs_django_utils.database import dj_extended_models; print('ok')
 Real release:
 
 ```bash
-pixi run publish
+pixi run publish-utils
 # Username: __token__
 # Password: <your PyPI token>
 ```

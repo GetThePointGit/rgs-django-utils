@@ -1,6 +1,6 @@
 [project]
 name = "rgs-django-spatial"
-version = "0.14.0"
+version = "0.15.0"
 description = "Data model and functions for configuring maps sources"
 readme = "README.md"
 requires-python = "~=3.12"
@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.urls]
-repository = "https://github.com/GetThePointGit/rgs-django-spatial"
+repository = "https://github.com/GetThePointGit/rgs-django-utils"
 
 [tool.setuptools]
 packages = { find = { include = ["rgs_django_spatial*"] } }

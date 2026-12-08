@@ -1,5 +1,15 @@
 # Wijzigingen
 
+## 0.15.0 (2026-12-08)
+
+### Gewijzigd
+- **Het pakket staat in de repo `rgs-django-utils`**, in `packages/rgs-django-spatial/`
+  (rgs-django-utils#81). De code is niet gewijzigd. **Wat de consumer doet:** de git-pin wijst
+  naar `https://github.com/GetThePointGit/rgs-django-utils.git` met
+  `subdirectory = "packages/rgs-django-spatial"` en de tag `rgs-django-spatial@0.15.0`; een
+  editable path-dep wijst naar `…/rgs-django-utils/packages/rgs-django-spatial`. De versies tot
+  en met 0.14.0 blijven als tag `vX.Y.Z` in de oude repo `rgs-django-spatial` staan.
+
 ## 0.14.0 (2026-11-20)
 
 ### Gewijzigd

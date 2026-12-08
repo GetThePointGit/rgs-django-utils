@@ -9,8 +9,8 @@ name: security-scan
 # vondst komt in `.grype.yaml` in de repo-root, met reden en datum; accepteren
 # is een besluit van de opdrachtgever.
 #
-# Dit is de ontwikkelomgeving van de lib: de tests in CI draaien via tox en
-# lossen zelf op. Wat in productie draait scannen de consumers, op hun eigen
+# Dit is de ontwikkelomgeving van de twee pakketten in deze repo. De tests van
+# spatial draaien in CI op deze omgeving; die van utils via tox, dat zelf oplost. Wat in productie draait scannen de consumers, op hun eigen
 # lockfile en image.
 #
 # De stappen staan hier uitgeschreven: een openbare repo kan geen herbruikbare

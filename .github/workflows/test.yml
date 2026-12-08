@@ -1,5 +1,10 @@
 name: tests
 
+# Twee pakketten in één repo (#81): packages/rgs-django-utils en
+# packages/rgs-django-spatial. De job `changes` bepaalt per pakket of de tests
+# moeten draaien. Spatial bouwt op utils, dus een wijziging in utils draait ook
+# de tests van spatial. Buiten een PR (push, schema, handmatig) draait alles.
+#
 # Pull requests test only the production combination (Python 3.12 + Django
 # 5.2, what waterworks runs). Pushes to main, the weekly schedule and a manual
 # run test the full matrix, equal to the tox envlist (Python 3.11 is skipped:
@@ -25,6 +30,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Welke pakketten raakt deze PR? Gedeelde bestanden (pixi, deze workflow,
+  # pre-commit) tellen voor beide. Een PR die geen van de pakketten raakt
+  # (alleen documentatie in de root) slaat de testjobs over; `test-ok` rekent
+  # een overgeslagen testjob dan goed.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      utils: ${{ steps.filter.outputs.utils }}
+      spatial: ${{ steps.filter.outputs.spatial }}
+    steps:
+      - name: Bepaal de geraakte pakketten
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          utils=false
+          spatial=false
+          if [ "$EVENT" != "pull_request" ]; then
+            utils=true
+            spatial=true
+          else
+            gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
+            while IFS= read -r f; do
+              case "$f" in
+                packages/rgs-django-utils/*) utils=true; spatial=true ;;
+                packages/rgs-django-spatial/*) spatial=true ;;
+                pixi.toml|pixi.lock|.pre-commit-config.yaml|.github/workflows/test.yml) utils=true; spatial=true ;;
+              esac
+            done < files.txt
+          fi
+          echo "utils=$utils spatial=$spatial"
+          echo "utils=$utils" >> "$GITHUB_OUTPUT"
+          echo "spatial=$spatial" >> "$GITHUB_OUTPUT"
+
   # Secret-scan (waterworks#938), zelfde opzet als de job `gitleaks` in
   # waterworks (ww#820; uitleg in docs/gitleaks.md daar). Bij een PR alleen de
   # commits van de PR, bij push en handmatig starten de huidige bestanden.
@@ -66,8 +111,13 @@ jobs:
           fi
 
   run_unittest_tests:
-    name: py${{ matrix.python-version }}-django${{ matrix.django-version }}
+    name: utils py${{ matrix.python-version }}-django${{ matrix.django-version }}
+    needs: changes
+    if: needs.changes.outputs.utils == 'true'
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: packages/rgs-django-utils
     # Django main is a pre-release moving target: report, don't block (#53).
     continue-on-error: ${{ matrix.django-version == 'main' }}
     strategy:
@@ -103,7 +153,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/uv
-          key: uv-${{ runner.os }}-py${{ matrix.python-version }}-django${{ matrix.django-version }}-${{ hashFiles('pyproject.toml', 'tox.ini') }}
+          key: uv-${{ runner.os }}-py${{ matrix.python-version }}-django${{ matrix.django-version }}-${{ hashFiles('packages/rgs-django-utils/pyproject.toml', 'packages/rgs-django-utils/tox.ini') }}
           restore-keys: |
             uv-${{ runner.os }}-py${{ matrix.python-version }}-django${{ matrix.django-version }}-
 
@@ -125,6 +175,57 @@ jobs:
           TOXENV: py${{ matrix.python-version }}-django${{ matrix.django-version }}
         run: tox
 
+  # Tests van spatial in de pixi-omgeving `prod` uit pixi.lock: Django 5.2 met
+  # beide pakketten als editable path-dep, dus tegen de utils van deze commit.
+  spatial_tests:
+    name: spatial tests
+    needs: changes
+    if: needs.changes.outputs.spatial == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/rgs-django-spatial
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          environments: prod
+          locked: true
+          cache: false
+      - run: pixi run -e prod python -m pytest tests/ -v
+      - name: pytest op PostgreSQL
+        run: pixi run -e prod python -m pytest tests/ --ds=testapp.settings_postgres
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+      # Faalt als een modelwijziging geen migratie heeft.
+      - name: Check for missing migrations
+        run: >-
+          PYTHONPATH=tests DJANGO_SETTINGS_MODULE=testapp.settings_test
+          pixi run -e prod python -m django makemigrations --check --dry-run --skip-checks rgs_django_spatial
+      # Idem voor een project met DEFAULT_AUTO_FIELD = AutoField: de migraties
+      # mogen niet afhangen van de instelling van de consumer.
+      - name: Check for missing migrations (project met AutoField)
+        run: >-
+          PYTHONPATH=tests DJANGO_SETTINGS_MODULE=testapp.settings_autofield
+          pixi run -e prod python -m django makemigrations --check --dry-run --skip-checks rgs_django_spatial
+
+  # pre-commit over de hele repo, dus ruff (lint en format) voor beide pakketten.
   run_quality_tests:
     name: Quality tests
     runs-on: ${{ matrix.os }}
@@ -151,6 +252,7 @@ jobs:
           pip install tox
 
       - name: Quality tests
+        working-directory: packages/rgs-django-utils
         env:
           TOXENV: quality
         run: |
@@ -184,7 +286,7 @@ jobs:
     # job wordt deze job rood in plaats van overgeslagen; een overgeslagen
     # check telt voor de ruleset als groen.
     if: always()
-    needs: [gitleaks, run_unittest_tests, run_quality_tests, dev-config]
+    needs: [changes, gitleaks, run_unittest_tests, spatial_tests, run_quality_tests, dev-config]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -193,7 +295,9 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          if ! echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' > /dev/null; then
+          # De testjobs per pakket mogen overgeslagen zijn (zie `changes`);
+          # elke andere job moet geslaagd zijn.
+          if ! echo "$NEEDS" | jq -e 'to_entries | all(.value.result == "success" or ((.key == "run_unittest_tests" or .key == "spatial_tests") and .value.result == "skipped"))' > /dev/null; then
             echo "::error::niet alle jobs zijn geslaagd"
             exit 1
           fi

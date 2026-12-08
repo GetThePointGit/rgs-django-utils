@@ -3,6 +3,15 @@
 
 Datamodel en functies om met (configureerbare) kaarten in de frontend te werken.
 
+Het pakket staat in de repo `rgs-django-utils`, in `packages/rgs-django-spatial/`. Een consumer
+pint het in `pixi.toml` op een tag van dit pakket:
+
+```toml
+rgs-django-spatial = { git = "https://github.com/GetThePointGit/rgs-django-utils.git", tag = "rgs-django-spatial@0.15.0", subdirectory = "packages/rgs-django-spatial" }
+```
+
+De versies tot en met 0.14.0 staan als tag `vX.Y.Z` in de oude repo `rgs-django-spatial`.
+
 ## Toegang: algemeen of van één eigenaar
 
 Bronnen, lagen, thema's, stijlen en kleurensets zijn **algemeen**
@@ -122,6 +131,6 @@ De oude settings `TILES_STORAGE`/`TILES_S3`/`VAR_DIR` werken nog één release (
 
 De ruff-kernregels staan in `ruff-gedeeld.toml`, een byte-gelijke kopie van de gedeelde
 config uit `GetThePointGit/rgs-dev-config` (afspraken: `docs/dependencies.md` daar). Niet
-in de kopie bewerken; bijwerken met `rgs-config sync-ruff .`. Repo-eigen uitzonderingen
+in de kopie bewerken; bijwerken met `rgs-config sync-ruff .`. Uitzonderingen van dit pakket
 horen in `pyproject.toml` (`extend-exclude`, `extend-per-file-ignores`). CI draait
-`rgs-config check --strict` via de herbruikbare workflow `dev-config-check.yml`.
+`rgs-config check --strict` in de job `dev-config` van `test.yml`.

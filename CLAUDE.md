@@ -4,6 +4,28 @@ This file is loaded when Claude works inside this repository. It captures
 conventions that aren't obvious from the code alone. Downstream consumer
 projects (`waterworks`, `urbanworks`, …) get their own `CLAUDE.md`.
 
+## Repo layout: two packages
+
+| Package              | Directory                      | Import name          |
+| -------------------- | ------------------------------ | -------------------- |
+| `rgs-django-utils`   | `packages/rgs-django-utils/`   | `rgs_django_utils`   |
+| `rgs-django-spatial` | `packages/rgs-django-spatial/` | `rgs_django_spatial` |
+
+- Each package has its own `pyproject.toml`, `CHANGELOG.md`, `README.md`,
+  tests and version. `rgs-django-spatial` builds on `rgs-django-utils`; the
+  reverse import is not allowed (utils must stay usable without maps).
+- The root holds what is shared: one pixi workspace (`pixi.toml`,
+  `pixi.lock`) with both packages as editable path-deps, CI, pre-commit and
+  Dependabot. The paths in the sections below are relative to
+  `packages/rgs-django-utils/`; the notes for spatial are in
+  `packages/rgs-django-spatial/CLAUDE.md`.
+- A change that touches both packages goes in one PR. CI (`test.yml`, job
+  `changes`) runs the spatial tests on every utils change as well.
+- Consumers pin each package on its own tag with `subdirectory`:
+  `{ git = "…/rgs-django-utils.git", tag = "rgs-django-utils@x.y.z",
+  subdirectory = "packages/rgs-django-utils" }`. Tags up to `v0.19.0`
+  predate the move and have the package in the repo root.
+
 ## Workflow
 
 - **Branch first.** Never edit on `main`. Use `git switch -c <name>`
@@ -14,8 +36,10 @@ projects (`waterworks`, `urbanworks`, …) get their own `CLAUDE.md`.
   --all-files`, which is the exact set of checks CI runs via
   `tox -e quality`. Don't invoke raw `ruff` for "is this clean?" —
   use the task so pixi / pre-commit / CI stay aligned.
-- **Tests need PostGIS on port 5431.** `pixi run tests` will fail
-  loudly if no database is reachable.
+- **Tests of utils need PostGIS on port 5431.** `pixi run tests-utils` will
+  fail loudly if no database is reachable (CI uses
+  `postgis/postgis:18-3.6-alpine` with user and password `postgres`). The
+  spatial tests (`pixi run tests-spatial`) run on sqlite.
 
 ## Codebase patterns
 
@@ -48,10 +72,11 @@ projects (`waterworks`, `urbanworks`, …) get their own `CLAUDE.md`.
 2. Add a section to `CHANGELOG.md` (rename `[Unreleased]` →
    `[x.y.z] - YYYY-MM-DD` on release).
 3. Commit on a feature branch, open a PR, get CI green.
-4. After merge to `main`, tag with `git tag vX.Y.Z` (only push the
-   tag on explicit instruction).
-5. `pixi run publish-test` → smoke-test from Test PyPI →
-   `pixi run publish`.
+4. After merge to `main`, tag with `git tag rgs-django-utils@X.Y.Z` (only
+   push the tag on explicit instruction). The old form `vX.Y.Z` ended with
+   `v0.19.0`.
+5. `pixi run publish-test-utils` → smoke-test from Test PyPI →
+   `pixi run publish-utils`.
 
 ## Useful entry points for investigation
 

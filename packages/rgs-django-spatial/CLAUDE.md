@@ -1,6 +1,8 @@
 # rgs-django-spatial: notities voor Claude
 
-Dit bestand wordt geladen als Claude in deze repo werkt. Het bevat wat niet uit de code volgt.
+Dit bestand wordt geladen als Claude in deze map werkt. Het bevat wat niet uit de code volgt.
+Het pakket staat sinds rgs-django-utils#81 in de repo `rgs-django-utils`, naast
+`packages/rgs-django-utils/`; de indeling van de repo staat in de `CLAUDE.md` in de root.
 Consumers (`waterworks`, `urbanworks`, `drainworks`) hebben een eigen `CLAUDE.md`.
 
 ## Wat dit is
@@ -14,15 +16,15 @@ De functionele uitleg staat in `README.md`; lees die vóór je aan rechten of sc
 ## Werkwijze
 
 - **Eerst een branch.** Nooit op `main`. Werk in een eigen git-worktree: de backends van de consumers
-  gebruiken deze repo als editable path-dep (`../../rgs-django-spatial`), dus de hoofdcheckout blijft
-  op `main` staan.
+  gebruiken deze repo als editable path-dep (`../../rgs-django-utils/packages/rgs-django-spatial`),
+  dus de hoofdcheckout blijft op `main` staan.
 - **Niet zelfstandig pushen.** Alleen lokale commits; `git push`, `gh pr create` en tags op opdracht.
   Mergen gaat met squash: de PR-titel wordt het commit-onderwerp.
-- **Lint zoals CI:** `ruff format --check .` en `ruff check .` met ruff 0.16.3 (dezelfde pin als de
-  CI-job `lint`). Herstellen: `pixi run style`. De kernregels staan in `ruff-gedeeld.toml`, een kopie
+- **Lint zoals CI:** `pixi run quality` (pre-commit over de hele repo, ruff 0.16.3).
+  Herstellen: `pixi run style`. De kernregels staan in `ruff-gedeeld.toml`, een kopie
   van de gedeelde config uit `GetThePointGit/rgs-dev-config`: wijzig die kopie niet met de hand maar
   met `rgs-config sync-ruff .`. Uitzonderingen voor deze repo horen in `pyproject.toml`.
-- **Tests:** `pixi run tests` (pytest met `tests/testapp`, instellingen in
+- **Tests:** `pixi run tests-spatial` (pytest met `tests/testapp`, instellingen in
   `tests/testapp/settings_test.py`). Een test wordt niet aangepast om hem groen te krijgen:
   onderzoek eerst de oorzaak en doe een voorstel.
 - **Docstrings in NumPy-stijl** voor publieke functies en methoden; ruff dwingt het af.
@@ -53,4 +55,6 @@ De functionele uitleg staat in `README.md`; lees die vóór je aan rechten of sc
 1. Versie ophogen in `pyproject.toml`.
 2. Sectie in `CHANGELOG.md` (`## x.y.z (JJJJ-MM-DD)`), met wat de consumer moet doen.
 3. PR, CI groen, squash-merge.
-4. Op opdracht: tag `vX.Y.Z` zetten en pushen. Consumers pinnen op die tag in hun `pixi.toml`.
+4. Op opdracht: tag `rgs-django-spatial@X.Y.Z` zetten en pushen. Consumers pinnen op die tag in hun
+   `pixi.toml`, met `subdirectory = "packages/rgs-django-spatial"`. De tags tot en met `v0.14.0`
+   staan in de oude repo `rgs-django-spatial`.

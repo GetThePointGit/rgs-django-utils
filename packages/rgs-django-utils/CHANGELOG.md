@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-08
+
+### Changed
+- **Het pakket staat in `packages/rgs-django-utils/`** (#81). De repo bevat nu
+  ook `rgs-django-spatial`; de code van dit pakket is niet gewijzigd.
+  **Wat de consumer doet:** de git-pin krijgt
+  `subdirectory = "packages/rgs-django-utils"` en de tag heet voortaan
+  `rgs-django-utils@x.y.z` (was `vx.y.z`); een editable path-dep wijst naar
+  `…/rgs-django-utils/packages/rgs-django-utils`. Pins op `v0.19.0` en ouder
+  blijven werken zonder `subdirectory`.
+
 ## [0.19.1] - 2026-11-21
 
 ### Changed
