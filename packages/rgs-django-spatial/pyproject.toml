@@ -1,0 +1,50 @@
+[project]
+name = "rgs-django-spatial"
+version = "0.14.0"
+description = "Data model and functions for configuring maps sources"
+readme = "README.md"
+requires-python = "~=3.12"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Bastiaan Roos", email = "bastiaan.roos@roosgeo.nl" }
+]
+maintainers = [
+    { name = "Bastiaan Roos" }
+]
+keywords = []
+# GDAL/geopandas/owslib/s3fs komen via conda/pixi bij de consumers — niet als
+# pip-deps afdwingen (conform hoe het pakket GDAL ook niet pint).
+dependencies = [
+    "django>=5.0",
+    "django-ninja>=1.6",
+    "pyyaml>=6",
+]
+
+[project.urls]
+repository = "https://github.com/GetThePointGit/rgs-django-spatial"
+
+[tool.setuptools]
+packages = { find = { include = ["rgs_django_spatial*"] } }
+include-package-data = true
+
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "testapp.settings_test"
+django_find_project = false
+# tests/ op sys.path zetten vóór conftest-collectie, zodat pytest-django de
+# testapp-settings kan importeren (conftest.py alleen is te laat in de hook-volgorde).
+pythonpath = ["tests"]
+
+# FORMATTING
+[tool.ruff]
+# De kernregels (line-length, select, ignore, format, numpy-docstrings,
+# __init__-ignores) staan in ruff-gedeeld.toml: een byte-gelijke kopie van de
+# gedeelde config uit GetThePointGit/rgs-dev-config. Niet hier overschrijven;
+# bijwerken met `rgs-config sync-ruff .`, `rgs-config check` meldt drift.
+extend = "ruff-gedeeld.toml"
+
+# Repo-eigen uitsluitingen.
+extend-exclude = [".pixi/*", "var/*", "migrations/*",]
+
+[tool.pylint]
+disable = ["W1203"]
