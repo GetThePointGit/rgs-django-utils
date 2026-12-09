@@ -1,4 +1,4 @@
-# pre-commit hooks for rgs-django-utils.
+# pre-commit hooks for this repo (rgs-django-utils and rgs-django-spatial).
 #
 # One-time setup for a fresh checkout:
 #

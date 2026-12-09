@@ -1,0 +1,10 @@
+# Ruff-config voor de losse Python-bestanden in de root (bv. .claude/hooks/).
+# De pakketten onder packages/ hebben elk hun eigen [tool.ruff] in
+# pyproject.toml; ruff kiest per bestand de dichtstbijzijnde config.
+#
+# De kernregels staan in ruff-gedeeld.toml: een byte-gelijke kopie van de
+# gedeelde config uit GetThePointGit/rgs-dev-config. Niet hier overschrijven;
+# bijwerken met `rgs-config sync-ruff .`, `rgs-config check` meldt drift.
+extend = "ruff-gedeeld.toml"
+
+extend-exclude = [".pixi/*", "var/*"]

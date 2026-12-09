@@ -5,10 +5,13 @@ version: 2
 # GitHub Actions en `pip` (waterworks#938). `pip` leest alleen de PEP 621-
 # dependencies in pyproject.toml (de ranges van het pakket zelf). pixi.toml en
 # pixi.lock kent Dependabot niet: die bumpen blijft handwerk (`pixi update`).
-# Er is geen npm of Docker in deze repo.
+# Er is geen npm of Docker in deze repo. Elk pakket onder packages/ heeft een
+# eigen pyproject.toml.
 updates:
   - package-ecosystem: pip
-    directory: /
+    directories:
+      - /packages/rgs-django-utils
+      - /packages/rgs-django-spatial
     schedule:
       interval: weekly
     open-pull-requests-limit: 3

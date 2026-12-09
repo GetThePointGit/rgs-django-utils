@@ -4,53 +4,69 @@ channels = ["conda-forge"]
 platforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]
 repository = "https://github.com/GetThePointGit/rgs-django-utils"
 
-# -----------------------------------------------------------------------------
-# Tasks (pixi run <name>)
-# -----------------------------------------------------------------------------
-# Scoped under the `dev` feature so they are only available in environments
-# that include the dev dependencies (ruff, tox, build, twine, pre-commit).
-[feature.dev.tasks]
-# --- Testing ---
-tests = "pytest --cov=rgs_django_utils --cov-report=term-missing --cov-report=xml"
-tests-verbose = "pytest --cov=rgs_django_utils -v"
-# Run the full Python × Django matrix (requires tox; integration tests need Postgres)
-tox = "tox"
-# Run the testapp management.py (e.g. createsuperuser on the test settings)
-test-manage = "python tests/manage.py"
+# Eén pixi-workspace voor de twee pakketten in deze repo:
+#
+#   packages/rgs-django-utils     rgs_django_utils
+#   packages/rgs-django-spatial   rgs_django_spatial (bouwt op utils)
+#
+# Beide staan als editable path-dep in de omgeving, zodat een wijziging in
+# utils direct zichtbaar is in de tests van spatial. De taken draaien in de
+# map van het pakket (`cwd`), omdat pytest, tox en ruff hun config daar lezen.
 
-# --- Styling / linting ---
-# `style` auto-sorts imports and formats. `lint` only checks rgs_django_utils/
-# (tests get their own relaxed rules — see pyproject.toml).
-# `quality` is the full gate that CI runs (delegates to pre-commit so the
-# hook, this task and `tox -e quality` all execute the same checks).
-sort-imports = "ruff check --select I --fix --force-exclude"
-format = "ruff format --force-exclude"
+# -----------------------------------------------------------------------------
+# Taken die in elke omgeving werken (pixi run <naam>)
+# -----------------------------------------------------------------------------
+[tasks]
+# --- Tests ---
+# utils: PostGIS op poort 5431 nodig. spatial: sqlite; de variant op
+# PostgreSQL draait in CI (`--ds=testapp.settings_postgres`).
+tests-utils = { cmd = "pytest --cov=rgs_django_utils --cov-report=term-missing --cov-report=xml", cwd = "packages/rgs-django-utils" }
+tests-utils-verbose = { cmd = "pytest --cov=rgs_django_utils -v", cwd = "packages/rgs-django-utils" }
+tests-spatial = { cmd = "pytest --cov-report term-missing --cov=rgs_django_spatial --cov-report=xml", cwd = "packages/rgs-django-spatial" }
+tests = { depends-on = ["tests-utils", "tests-spatial"] }
+# De management.py van de testapp van elk pakket (bv. makemigrations).
+test-manage-utils = { cmd = "python tests/manage.py", cwd = "packages/rgs-django-utils" }
+test-manage-spatial = { cmd = "python tests/manage.py", cwd = "packages/rgs-django-spatial" }
+
+# -----------------------------------------------------------------------------
+# Taken van de dev-feature (ruff, tox, build, twine, pre-commit)
+# -----------------------------------------------------------------------------
+[feature.dev.tasks]
+# De volledige Python × Django-matrix van utils (tox; heeft Postgres nodig).
+tox = { cmd = "tox", cwd = "packages/rgs-django-utils" }
+
+# --- Stijl / lint ---
+# Ruff leest per bestand de dichtstbijzijnde pyproject.toml, dus elk pakket
+# houdt zijn eigen uitzonderingen. `quality` is de poort die CI draait
+# (pre-commit, zodat de git-hook, deze taak en CI dezelfde controles doen).
+sort-imports = "ruff check --select I --fix --force-exclude packages"
+format = "ruff format --force-exclude packages"
 style = { depends-on = ["sort-imports", "format"] }
-lint = "ruff check"
+lint = "ruff check packages"
 quality = "pre-commit run --all-files --show-diff-on-failure"
 
-# --- Build / publish ---
-build-clean = "rm -rf dist build *.egg-info rgs_django_utils.egg-info"
-build = { cmd = "python -m build", depends-on = ["build-clean"] }
-build-check = { cmd = "python -m twine check dist/*", depends-on = ["build"] }
-publish-test = { cmd = "python -m twine upload --repository testpypi dist/*", depends-on = ["build-check"] }
-publish = { cmd = "python -m twine upload dist/*", depends-on = ["build-check"] }
+# --- Build / publish (per pakket) ---
+build-utils = { cmd = "rm -rf dist build *.egg-info && python -m build && python -m twine check dist/*", cwd = "packages/rgs-django-utils" }
+build-spatial = { cmd = "rm -rf dist build *.egg-info && python -m build && python -m twine check dist/*", cwd = "packages/rgs-django-spatial" }
+publish-test-utils = { cmd = "python -m twine upload --repository testpypi dist/*", cwd = "packages/rgs-django-utils", depends-on = ["build-utils"] }
+publish-utils = { cmd = "python -m twine upload dist/*", cwd = "packages/rgs-django-utils", depends-on = ["build-utils"] }
 
 # --- Pre-commit hooks ---
 pre-commit-install = "pre-commit install --install-hooks"
 pre-commit-run = "pre-commit run --all-files"
-# Runs automatically after `pixi install` so contributors get the git
-# hook wired without an extra manual step.
+# Draait vanzelf na `pixi install`, zodat de git-hook er zonder extra stap is.
 postinstall = { depends-on = ["pre-commit-install"] }
 
-# Runtime dependencies live in `pyproject.toml [project] dependencies` so
-# that `pip install rgs-django-utils` works outside pixi. The conda
-# versions below are kept because conda-forge ships pre-built binaries
-# (GDAL, geopandas, numpy, pandas) that are much faster to install than
-# source-built wheels — pixi prefers the conda package when it is
-# declared here.
+# -----------------------------------------------------------------------------
+# Runtime
+# -----------------------------------------------------------------------------
+# De runtime-afhankelijkheden van elk pakket staan in zijn pyproject.toml
+# (`[project] dependencies`), zodat `pip install` buiten pixi ook werkt. De
+# conda-versies hieronder staan er omdat conda-forge kant-en-klare binaries
+# levert (GDAL, geopandas, numpy, pandas); pixi kiest dan het conda-pakket.
+# Houd de pins gelijk aan de consumers (waterworks, urbanworks).
 [dependencies]
-python = "3.12.*"  # gelijk aan de consumers en rgs-django-spatial
+python = "3.12.*"
 GDAL = "*"
 geopandas = "1.1.*"
 numpy = "1.26.*"
@@ -60,35 +76,61 @@ psycopg = "3.2.*"
 pip = "*"
 
 xlsxwriter = "*"
+python-dotenv = ">=1.1.0,<2"
+# botocore (via s3fs → aiobotocore) eist python-dateutil <3; zonder deze pin kiest de
+# conda-solve dateutil 4.x en valt de pypi-solve terug op een stokoude s3fs (0.3.5, sdist
+# die niet bouwt op Python 3.12).
+python-dateutil = "<3"
+
+# WMS/WFS-capabilities parsing (rgs_django_spatial.tiles.ogc_capabilities)
+owslib = "*"
+
+# pytest hier (gedeeld) zodat ook de prod-omgeving de tests kan draaien.
+pytest = "*"
+pytest-django = "*"
+pytest-cov = "*"
 
 [pypi-dependencies]
-rgs-django-utils = { path = ".", editable = true }
+rgs-django-utils = { path = "packages/rgs-django-utils", editable = true }
+rgs-django-spatial = { path = "packages/rgs-django-spatial", editable = true }
+
+# Gelijk aan de consumers (Django 5.2 LTS), zodat de pixi-omgeving test wat in
+# productie draait. De ranges van de pakketten staan in hun pyproject.toml; de
+# matrix met nieuwere Django-versies draait voor utils via tox.
+django = "==5.2.*"
 
 sqlalchemy = "*"
 geoalchemy2 = "*"
 
+# Tiles-opslag (rgs_django_spatial.tiles.storage) loopt via een Django-storage;
+# de overgangsroute vanuit de oude TILES_*-settings en de presign-tests
+# gebruiken django-fsspec (niet op PyPI, daarom hier en niet in pyproject.toml).
+# Ondergrens s3fs: vanaf 2026.6.0 lekt sign()/url() geen aiobotocore-client
+# meer (s3fs#1019, django-fsspec#14, urbanworks#408).
+django-fsspec = { git = "https://github.com/GetThePointGit/django-fsspec.git", branch = "main", extras = ["s3"] }
+s3fs = ">=2026.6.0"
+
 # -----------------------------------------------------------------------------
-# Dev feature: testing + linting + build tools
+# Dev-feature: lint, build en de extra's die alleen de tests nodig hebben
 # -----------------------------------------------------------------------------
 [feature.dev.dependencies]
 pre-commit = "*"
 twine = "*"
-ruff = "==0.16.3"  # gelijk aan de pre-commit-rev, rgs-django-spatial en de waterworks-CI
+ruff = "==0.16.3"  # gelijk aan de pre-commit-rev en de waterworks-CI
 pixi-pycharm = "==0.0.11"
+# voor geheugenprofilering van taken
+psutil = "*"
 
 [feature.dev.pypi-dependencies]
 build = "*"
 tox = "*"
-
-pytest-django = "*"
-pytest-cov = "*"
 
 # Extra `observability` (rgs_django_utils.observability); hier voor de tests.
 sentry-sdk = ">=2.0,<3"
 prometheus-client = ">=0.20"
 
 # -----------------------------------------------------------------------------
-# Environments
+# Omgevingen
 # -----------------------------------------------------------------------------
 [environments]
 default = { features = ["dev"], solve-group = "prod" }
