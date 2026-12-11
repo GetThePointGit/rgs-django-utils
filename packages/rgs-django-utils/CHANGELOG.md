@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Python 3.14 getest** (waterworks#968). Python 3.14 staat in de tox-envlist
+  en in de CI-matrix: pull requests testen 3.12 en 3.14 met Django 5.2 (de
+  versies waarop de consumers draaien), `main`, het weekschema en handmatige
+  runs ook 3.13. De code is niet gewijzigd; op 3.14 draait het pakket met
+  numpy 2 en pandas 2.3, omdat numpy 1.26 en pandas 2.2 daar geen build voor
+  hebben.
+
 ## [0.20.0] - 2026-12-08
 
 ### Changed
