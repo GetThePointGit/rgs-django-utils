@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-11
+
 ### Changed
+- **SQLAlchemy 2.1 en GeoAlchemy2 0.21 toegestaan en getest.** De bereiken gaan
+  van `~=2.0.0` naar `>=2.0,<2.2` en van `~=0.20.0` naar `>=0.20,<0.22`; de
+  pixi-omgeving van deze repo test nu met SQLAlchemy 2.1.10 en GeoAlchemy2
+  0.21.0. De code is niet gewijzigd. Een consumer hoeft niets te doen: zijn
+  eigen lock bepaalt welke versie hij krijgt.
 - **Python 3.14 getest** (waterworks#968). Python 3.14 staat in de tox-envlist
   en in de CI-matrix: pull requests testen 3.12 en 3.14 met Django 5.2 (de
   versies waarop de consumers draaien), `main`, het weekschema en handmatige
