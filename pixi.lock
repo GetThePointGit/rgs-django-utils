@@ -12514,6 +12514,6 @@ packages:
   - pandas>=2.2,<3
   - geopandas>=1.0,<2
   - shapely>=2.0,<3
-  - sentry-sdk>=2.0,<3 ; extra == 'observability'
+  - sentry-sdk>=2.0,<4 ; extra == 'observability'
   - prometheus-client>=0.20 ; extra == 'observability'
   requires_python: '>=3.12'
