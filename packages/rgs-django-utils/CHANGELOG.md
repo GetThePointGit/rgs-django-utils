@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-11
+
+### Added
+- **sentry-sdk 3 ondersteund, naast versie 2.** Het bereik gaat van `>=2.0,<3`
+  naar `>=2.0,<4`; `observability` kiest per major de juiste aanroep
+  (`sentry_major()`). Een consumer hoeft niets te doen: zijn eigen lock bepaalt
+  welke versie hij krijgt, en met versie 2 verandert er niets. Wat er onder
+  versie 3 anders loopt:
+  - `init_sentry` geeft `data_collection` mee in plaats van
+    `send_default_pii=False` en `profiles_sample_rate=0.0`; die twee opties
+    bestaan niet meer en geven een `TypeError`. `SENTRY3_DATA_COLLECTION` zet
+    gebruikersgegevens, cookies, request-bodies en query-parameters van de
+    database uit, het equivalent van `send_default_pii=False`. Versie 3
+    verzamelt die standaard juist wel.
+  - `sentry_task_middleware` opent een segment-span met `start_span` in plaats
+    van `start_transaction` (verwijderd in versie 3). De traces_sampler herkent
+    de taak nog steeds aan `TASK_OP` en de taaknaam.
+  - **Gedragsverschil:** de gebruiker die de app zelf met `set_user` zet, staat
+    onder versie 3 nog wel op foutmeldingen, maar niet meer op spans (traces).
+    Dat hangt aan dezelfde schakelaar (`user_info`) als het automatisch
+    verzamelen van gebruikersgegevens, dat uit moet blijven.
+- Getest in de tox-omgeving `py3.14-django5.2-sentry3` (ook in CI op een pull
+  request), met twee tests tegen de echte SDK: de init-opties worden
+  geaccepteerd, en de sampler ziet `op` en naam van een Procrastinate-taak. De
+  pixi-omgeving van deze repo blijft op versie 2.
+
 ## [0.20.1] - 2026-12-11
 
 ### Changed

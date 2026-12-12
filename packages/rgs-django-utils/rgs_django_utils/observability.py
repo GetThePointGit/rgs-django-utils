@@ -62,6 +62,67 @@ INTERACTIVE_COMMANDS = frozenset({"shell", "shell_plus", "dbshell"})
 #: omgeving blijven die anders eeuwig "missed check-in" melden.
 EPHEMERAL_ENVIRONMENTS = frozenset({"preview"})
 
+#: ``data_collection`` voor sentry-sdk 3: het equivalent van
+#: ``send_default_pii=False`` uit versie 2. Versie 3 verzamelt standaard juist
+#: wel gebruikersgegevens, cookies, request-bodies en query-parameters van de
+#: database; die staan hier uit. Headers en de query-string van de URL houden
+#: de standaard van de SDK (gevoelige sleutels worden gefilterd), net als de
+#: lokale variabelen in een stacktrace; dat was in versie 2 ook zo.
+#:
+#: Verschil met versie 2: ``user_info: False`` houdt ook de gebruiker die de app
+#: zelf op de scope zet (``set_user``) weg van spans, logs en metrics. Op
+#: foutmeldingen (events) staat hij nog wel. Wie de gebruiker in traces wil
+#: terugvinden, zet hem als tag.
+SENTRY3_DATA_COLLECTION = {
+    "user_info": False,
+    "cookies": {"mode": "off"},
+    "http_bodies": [],
+    "database_query_data": False,
+    "queues": False,
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "mcp": {"inputs": False, "outputs": False},
+}
+
+
+def sentry_major():
+    """Geef de major-versie van de geïnstalleerde sentry-sdk.
+
+    Returns
+    -------
+    int
+        ``2`` of ``3``. De module ondersteunt beide: de API voor transacties en
+        de opties voor persoonsgegevens verschillen per major.
+    """
+    import sentry_sdk
+
+    return int(sentry_sdk.VERSION.split(".")[0])
+
+
+def _start_task_span(naam):
+    """Open de transactie van een Procrastinate-taak, voor sentry-sdk 2 en 3.
+
+    Parameters
+    ----------
+    naam : str
+        Taaknaam; wordt de naam van de transactie.
+
+    Returns
+    -------
+    contextmanager
+        De transactie (versie 2) of het segment-span (versie 3). In beide
+        gevallen ziet de traces_sampler ``op`` :data:`TASK_OP` en de taaknaam in
+        ``transaction_context``.
+    """
+    import sentry_sdk
+
+    if sentry_major() < 3:
+        return sentry_sdk.start_transaction(op=TASK_OP, name=naam)
+    # Versie 3 kent geen start_transaction meer: een span zonder ouder is het
+    # segment (de vroegere transactie); de op gaat mee als attribuut.
+    return sentry_sdk.start_span(name=naam, parent_span=None, attributes={"sentry.op": TASK_OP})
+
+
 #: Vervangt de Kuma push-URL in Sentry-events en -breadcrumbs.
 KUMA_PLACEHOLDER = "[kuma-heartbeat-url]"
 
@@ -514,12 +575,37 @@ def sentry_task_middleware(call_next, context, worker):
         if job is not None:
             scope.set_tag("procrastinate.queue", getattr(job, "queue", None))
             scope.set_context("procrastinate", {"job_id": getattr(job, "id", None), "task": naam})
-        with sentry_sdk.start_transaction(op=TASK_OP, name=naam):
+        with _start_task_span(naam):
             try:
                 return call_next()
             except Exception:
                 sentry_sdk.capture_exception()
                 raise
+
+
+def _privacy_en_quota_opties():
+    """Geef de init-opties voor "geen PII, geen profiling", per major van de SDK.
+
+    Quota-bewust: geen replay of profiling (de grootste vreters), en geen PII
+    zoals volledige request-bodies. Gebruiker en organisatie zet de app zelf
+    expliciet op de scope.
+
+    Returns
+    -------
+    dict
+        Versie 2: ``send_default_pii=False`` en ``profiles_sample_rate=0.0``.
+        Versie 3: ``data_collection`` (:data:`SENTRY3_DATA_COLLECTION`); die
+        versie kent de twee oude opties niet meer en profileert alleen als
+        ``profile_session_sample_rate`` gezet is.
+    """
+    if sentry_major() < 3:
+        return {"send_default_pii": False, "profiles_sample_rate": 0.0}
+    return {
+        "data_collection": {
+            k: (dict(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v)
+            for k, v in SENTRY3_DATA_COLLECTION.items()
+        }
+    }
 
 
 def init_sentry(
@@ -594,10 +680,6 @@ def init_sentry(
         ),
         before_send=before_send_redacted if redact_kuma else before_send,
         before_breadcrumb=before_breadcrumb if redact_kuma else None,
-        # Quota-bewust: geen replay/profiling (grootste vreters), en geen PII
-        # zoals volledige request-bodies. Gebruiker en organisatie zet de app
-        # zelf expliciet op de scope.
-        send_default_pii=False,
-        profiles_sample_rate=0.0,
+        **_privacy_en_quota_opties(),
     )
     return True

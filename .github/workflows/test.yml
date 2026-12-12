@@ -125,6 +125,11 @@ jobs:
       matrix:
         python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12", "3.14"]' || '["3.12", "3.13", "3.14"]') }}
         django-version: ${{ fromJSON(github.event_name == 'pull_request' && '["5.2"]' || '["5.2", "6.0", "6.1", "main"]') }}
+        # sentry-sdk 3 naast de 2.x van de overige omgevingen (tox-factor
+        # `sentry3`): de API voor transacties en PII verschilt per major.
+        include:
+          - python-version: "3.14"
+            django-version: "5.2-sentry3"
 
     services:
       postgres:

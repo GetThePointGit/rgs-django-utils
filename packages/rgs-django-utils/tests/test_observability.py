@@ -20,6 +20,7 @@ from rgs_django_utils import observability
 from rgs_django_utils.observability import (
     HEALTH_PATHS,
     LOG_RECORDS_TOTAL,
+    SENTRY3_DATA_COLLECTION,
     TASK_OP,
     PrometheusLogCounterHandler,
     before_breadcrumb,
@@ -31,6 +32,7 @@ from rgs_django_utils.observability import (
     make_traces_sampler,
     parse_log_levels,
     redact_kuma_url,
+    sentry_major,
     sentry_task_middleware,
     silence_http_loggers,
 )
@@ -293,8 +295,38 @@ def test_init_sentry_draait_buiten_een_shell(monkeypatch):
     assert kwargs["dsn"] == DSN
     assert kwargs["environment"] == "dev"
     assert kwargs["release"] == "r"
-    assert kwargs["send_default_pii"] is False
-    assert kwargs["profiles_sample_rate"] == 0.0
+    if sentry_major() < 3:
+        assert kwargs["send_default_pii"] is False
+        assert kwargs["profiles_sample_rate"] == 0.0
+    else:
+        # Versie 3 kent die twee opties niet meer (TypeError bij init).
+        assert "send_default_pii" not in kwargs
+        assert "profiles_sample_rate" not in kwargs
+        assert kwargs["data_collection"] == SENTRY3_DATA_COLLECTION
+        assert kwargs["data_collection"] is not SENTRY3_DATA_COLLECTION
+
+
+def test_init_opties_worden_door_de_geinstalleerde_sdk_geaccepteerd(monkeypatch):
+    """De echte ``sentry_sdk.init`` weigert een onbekende optie met een TypeError.
+
+    De overige tests mocken ``init`` en zien dat dus niet.
+    """
+    import sentry_sdk
+
+    monkeypatch.setattr(observability.sys, "argv", ["manage.py", "runserver"])
+    try:
+        assert init_sentry(dsn=DSN, environment="test", release="r") is True
+        opties = sentry_sdk.get_client().options
+        if sentry_major() < 3:
+            assert opties["send_default_pii"] is False
+        else:
+            verzameld = opties["data_collection"]
+            assert verzameld["user_info"] is False
+            assert verzameld["cookies"]["mode"] == "off"
+            assert verzameld["http_bodies"] == []
+            assert verzameld["database_query_data"] is False
+    finally:
+        sentry_sdk.init(dsn=None)
 
 
 def test_init_sentry_standaard_zonder_celery_en_zonder_redactie(monkeypatch):
@@ -398,16 +430,45 @@ def test_task_middleware_opent_een_transactie_met_taaknaam_en_tags():
     scope = mock.MagicMock()
     with (
         mock.patch("sentry_sdk.isolation_scope") as isolation_scope,
-        mock.patch("sentry_sdk.start_transaction") as start_transaction,
+        mock.patch(
+            "sentry_sdk.start_transaction" if sentry_major() < 3 else "sentry_sdk.start_span"
+        ) as start_transaction,
         mock.patch("sentry_sdk.capture_exception") as capture_exception,
     ):
         isolation_scope.return_value.__enter__.return_value = scope
         sentry_task_middleware(lambda: None, _Context(), None)
-    start_transaction.assert_called_once_with(op=TASK_OP, name="aanvraag.tasks.heartbeat")
+    if sentry_major() < 3:
+        start_transaction.assert_called_once_with(op=TASK_OP, name="aanvraag.tasks.heartbeat")
+    else:
+        start_transaction.assert_called_once_with(
+            name="aanvraag.tasks.heartbeat", parent_span=None, attributes={"sentry.op": TASK_OP}
+        )
     scope.set_tag.assert_any_call("procrastinate.task", "aanvraag.tasks.heartbeat")
     scope.set_tag.assert_any_call("procrastinate.queue", "default")
     scope.set_context.assert_called_once_with("procrastinate", {"job_id": 42, "task": "aanvraag.tasks.heartbeat"})
     capture_exception.assert_not_called()
+
+
+def test_task_middleware_laat_de_sampler_de_taak_herkennen():
+    """Zonder mocks: de traces_sampler ziet ``op`` en taaknaam van de taak.
+
+    Daaraan hangt of een Procrastinate-taak op ``task_rate`` gesampled wordt; de
+    vorm van de sampling-context verschilt tussen sentry-sdk 2 en 3.
+    """
+    import sentry_sdk
+
+    gezien = []
+
+    def sampler(sampling_context):
+        gezien.append(dict(sampling_context.get("transaction_context") or {}))
+        return 0.0
+
+    sentry_sdk.init(dsn=DSN, traces_sampler=sampler, default_integrations=False)
+    try:
+        assert sentry_task_middleware(lambda: "klaar", _Context(), None) == "klaar"
+    finally:
+        sentry_sdk.init(dsn=None)
+    assert [(c.get("op"), c.get("name")) for c in gezien] == [(TASK_OP, "aanvraag.tasks.heartbeat")]
 
 
 def test_task_middleware_meldt_een_klappende_taak():
