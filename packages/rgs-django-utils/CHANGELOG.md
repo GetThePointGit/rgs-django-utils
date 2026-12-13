@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-13
+
+### Added
+- **Infrastructuurruis uit Sentry** (`rgs_django_utils.sentry_infra`).
+  `before_send` (en dus `init_sentry`) haalt elk event eerst door
+  `filter_infra_ruis`:
+  - meldingen van de herverbind-lussen van celery (`consumer: Cannot connect
+    to …`), beat (`beat: Connection error …`) en flower (`Failed to capture
+    events …`) vallen weg;
+  - verbindingsfouten naar de database (psycopg/Django) en de broker
+    (kombu/amqp/celery) krijgen de fingerprint `["infra-verbinding", <soort>]`,
+    de tag `infra_verbinding` en het niveau `warning`. Ze landen daardoor in
+    één issue per soort in plaats van één per pod, taak en health-probe.
+
+  Een consumer hoeft niets te doen. Het bestand heeft geen imports buiten de
+  standaardbibliotheek, zodat een app zonder deze lib het kan overnemen.
+
 ## [0.21.0] - 2026-12-11
 
 ### Added
