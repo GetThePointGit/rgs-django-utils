@@ -32,6 +32,8 @@ from urllib.parse import urlsplit
 
 from prometheus_client import Counter
 
+from rgs_django_utils.sentry_infra import filter_infra_ruis
+
 logger = logging.getLogger(__name__)
 
 #: Teller van logregels op WARNING of hoger, per top-level module en niveau.
@@ -449,8 +451,13 @@ def before_send(event, hint):
         Het event, of ``None`` om het te laten vallen. Verwachte
         applicatiefouten (autorisatie, 404 en request-validatie) zijn geen
         software-defecten en gaan niet naar Sentry; ze blijven wel gewoon in
-        de logs.
+        de logs. Infrastructuurruis (herverbind-meldingen, verbindingsfouten
+        naar database en broker) gaat eerst door
+        :func:`rgs_django_utils.sentry_infra.filter_infra_ruis`.
     """
+    event = filter_infra_ruis(event)
+    if event is None:
+        return None
     exc_info = hint.get("exc_info")
     if not exc_info:
         return event
