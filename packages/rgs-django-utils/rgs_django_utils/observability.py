@@ -14,10 +14,12 @@ landt zo op één plek. Rolverdeling:
   (ERROR) wordt.
 
 App-specifieke keuzes zijn parameters van :func:`init_sentry`: de sample rates,
-de Celery-integratie (``celery=True``) en de redactie van de Kuma push-URL
-(``redact_kuma=True``). De Procrastinate-middleware
-(:func:`sentry_task_middleware`) en :func:`silence_http_loggers` zijn losse
-functies; de app hangt ze zelf op in de settings.
+de Celery-integratie (``celery=True``), de cron-monitors van Sentry voor
+beat-taken (``sentry_crons=True``, standaard uit) en de redactie van de Kuma
+push-URL's (``redact_kuma=True``). De Procrastinate-middleware
+(:func:`sentry_task_middleware`), :func:`silence_http_loggers` en de Kuma-push
+per Celery-taak (:func:`connect_kuma_push`) zijn losse functies; de app hangt
+ze zelf op in de settings.
 
 Zonder DSN doet :func:`init_sentry` niets, zodat lokale ontwikkeling geen quota
 gebruikt en niet omvalt op een ontbrekende configuratie.
@@ -28,7 +30,8 @@ echt wordt aangezet; beide zitten in de extra ``rgs-django-utils[observability]`
 
 import logging
 import sys
-from urllib.parse import urlsplit
+import urllib.request
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from prometheus_client import Counter
 
@@ -60,8 +63,9 @@ TASK_OP = "queue.task.procrastinate"
 INTERACTIVE_COMMANDS = frozenset({"shell", "shell_plus", "dbshell"})
 
 #: Sentry-environments die per definitie kortlevend zijn (PR-previews). Daar
-#: maken we geen cron-monitors voor beat-taken aan: na het opruimen van de
-#: omgeving blijven die anders eeuwig "missed check-in" melden.
+#: maken we ook met ``sentry_crons=True`` geen cron-monitors voor beat-taken
+#: aan: na het opruimen van de omgeving blijven die anders eeuwig "missed
+#: check-in" melden.
 EPHEMERAL_ENVIRONMENTS = frozenset({"preview"})
 
 #: ``data_collection`` voor sentry-sdk 3: het equivalent van
@@ -127,6 +131,12 @@ def _start_task_span(naam):
 
 #: Vervangt de Kuma push-URL in Sentry-events en -breadcrumbs.
 KUMA_PLACEHOLDER = "[kuma-heartbeat-url]"
+
+#: Timeout in seconden van één push naar Kuma (:func:`kuma_push`).
+KUMA_PUSH_TIMEOUT = 5
+
+#: Maximale lengte van de ``msg`` die met een push meegaat.
+KUMA_PUSH_MSG_MAX = 100
 
 #: Maximale nestdiepte waarop :func:`_redact` nog afdaalt.
 MAX_REDACT_DIEPTE = 50
@@ -302,9 +312,10 @@ def redact_kuma_url(data):
 
     Loopt recursief door dicts, lijsten en tuples en past strings op hun plek
     aan voor zover het containers zijn (dicts en lijsten worden in-place
-    bijgewerkt, zodat een event dezelfde identiteit houdt). De setting
-    ``KUMA_HEARTBEAT_URL`` wordt bij elke aanroep gelezen. Is die leeg of
-    afwezig, dan gebeurt er niets.
+    bijgewerkt, zodat een event dezelfde identiteit houdt). De settings
+    ``KUMA_HEARTBEAT_URL`` (één URL) en ``KUMA_PUSH_URLS`` (mapping van
+    taaknaam naar URL, zie :func:`connect_kuma_push`) worden bij elke aanroep
+    gelezen. Zijn beide leeg of afwezig, dan gebeurt er niets.
 
     Parameters
     ----------
@@ -318,10 +329,52 @@ def redact_kuma_url(data):
     """
     from django.conf import settings
 
-    url = getattr(settings, "KUMA_HEARTBEAT_URL", "")
-    if not url or not isinstance(url, str):
+    vormen = _kuma_vormen_van(_kuma_urls(settings))
+    if not vormen:
         return data
-    return _redact(data, _kuma_vormen(url), 0, set())
+    return _redact(data, vormen, 0, set())
+
+
+def _kuma_urls(settings):
+    """Verzamel alle geconfigureerde Kuma push-URL's uit de settings.
+
+    Parameters
+    ----------
+    settings : object
+        De Django-settings.
+
+    Returns
+    -------
+    list of str
+        ``KUMA_HEARTBEAT_URL`` en de waarden van ``KUMA_PUSH_URLS``, zonder
+        lege of niet-string waarden. Een ``KUMA_PUSH_URLS`` die geen mapping
+        is, wordt genegeerd; gooit nooit een fout.
+    """
+    urls = [getattr(settings, "KUMA_HEARTBEAT_URL", "")]
+    per_taak = getattr(settings, "KUMA_PUSH_URLS", None)
+    if isinstance(per_taak, dict):
+        urls.extend(per_taak.values())
+    return [url for url in urls if url and isinstance(url, str)]
+
+
+def _kuma_vormen_van(urls):
+    """Voeg de tekstvormen van meerdere push-URL's samen, langste eerst.
+
+    Parameters
+    ----------
+    urls : iterable of str
+        De push-URL's.
+
+    Returns
+    -------
+    tuple of str
+        Alle vormen uit :func:`_kuma_vormen`, ontdubbeld en langste eerst,
+        zodat een volledige URL altijd vóór zijn kale token wordt vervangen.
+    """
+    vormen = set()
+    for url in urls:
+        vormen.update(_kuma_vormen(url))
+    return tuple(sorted(vormen, key=len, reverse=True))
 
 
 def _kuma_vormen(url):
@@ -336,7 +389,7 @@ def _kuma_vormen(url):
     Parameters
     ----------
     url : str
-        De geconfigureerde ``KUMA_HEARTBEAT_URL``.
+        Een geconfigureerde push-URL.
 
     Returns
     -------
@@ -421,6 +474,119 @@ def before_breadcrumb(crumb, hint):
         De breadcrumb zonder push-URL.
     """
     return redact_kuma_url(crumb)
+
+
+def kuma_push(url, status, msg):
+    """Stuur één push naar een Uptime Kuma push-monitor; faalt nooit.
+
+    Parameters
+    ----------
+    url : str
+        Push-URL van de monitor (``https://<host>/api/push/<token>``). Een
+        query die er al aan hangt, wordt vervangen.
+    status : str
+        ``"up"`` of ``"down"``.
+    msg : str
+        Korte toelichting; wordt ingekort tot :data:`KUMA_PUSH_MSG_MAX` tekens
+        en URL-gecodeerd.
+
+    Returns
+    -------
+    bool
+        ``True`` als Kuma de push met een 2xx beantwoordde, anders ``False``.
+
+    Notes
+    -----
+    Eén poging met een timeout van :data:`KUMA_PUSH_TIMEOUT` seconden, geen
+    retries: een gemiste push vangt de marge van de monitor op. Elke fout
+    (netwerk, timeout, 404 van een gepauzeerde monitor, ongeldige URL) wordt
+    een waarschuwing in de log zonder de URL erin, want die bevat het token.
+    """
+    try:
+        delen = urlsplit(url)
+        if delen.scheme not in ("http", "https"):
+            raise ValueError("push-URL moet met http:// of https:// beginnen")
+        query = urlencode({"status": status, "msg": str(msg)[:KUMA_PUSH_MSG_MAX]})
+        doel = urlunsplit((delen.scheme, delen.netloc, delen.path, query, ""))
+        with urllib.request.urlopen(doel, timeout=KUMA_PUSH_TIMEOUT) as antwoord:  # noqa: S310 - schema hierboven gecontroleerd
+            return 200 <= antwoord.status < 300
+    except Exception as exc:  # noqa: BLE001 - een push mag de taak nooit laten falen
+        # Alleen de klasse: de tekst van de fout kan de URL (met token) bevatten.
+        logger.warning("Kuma-push (%s) mislukt: %s", status, type(exc).__name__)
+        return False
+
+
+def make_kuma_push_handlers(urls):
+    """Maak de Celery-signaalhandlers die per taak naar Kuma pushen.
+
+    Parameters
+    ----------
+    urls : mapping of str to str
+        Push-URL per taak. De sleutel is de taaknaam zoals Celery die kent
+        (``task.name``, bv. ``"core.tasks.cleanup.purge_deleted_projects"``),
+        dus níet de naam van de regel in het beat-schema. Een taak die niet in
+        de mapping staat, of een lege URL, betekent: geen push.
+
+    Returns
+    -------
+    tuple of callable
+        ``(bij_succes, bij_fout)``, met de signatuur van de Celery-signalen
+        ``task_success`` en ``task_failure``. ``bij_succes`` pusht
+        ``status=up&msg=OK``; ``bij_fout`` pusht ``status=down`` met de naam
+        van de exceptieklasse als ``msg``.
+
+    Notes
+    -----
+    De handlers pushen bij elke run van een taak uit de mapping, ook als die
+    buiten beat om is gestart. Ze laten een taak nooit falen (zie
+    :func:`kuma_push`). Een taak die via ``autoretry`` opnieuw wordt
+    ingepland geeft geen van beide signalen; pas de definitieve afloop telt.
+    """
+    urls = {naam: url for naam, url in dict(urls or {}).items() if url and isinstance(url, str)}
+
+    def bij_succes(sender=None, **kwargs):
+        url = urls.get(getattr(sender, "name", None))
+        if url:
+            kuma_push(url, "up", "OK")
+
+    def bij_fout(sender=None, exception=None, **kwargs):
+        url = urls.get(getattr(sender, "name", None))
+        if url:
+            kuma_push(url, "down", type(exception).__name__ if exception is not None else "fout")
+
+    return bij_succes, bij_fout
+
+
+def connect_kuma_push(urls):
+    """Hang de Kuma-push per taak aan de Celery-signalen; no-op zonder URL's.
+
+    Roep dit één keer aan bij het laden van de app (bv. in de module met de
+    Celery-app), met de mapping uit de omgeving. De app zet dezelfde mapping
+    in de setting ``KUMA_PUSH_URLS``, zodat :func:`redact_kuma_url` de tokens
+    uit Sentry houdt.
+
+    Parameters
+    ----------
+    urls : mapping of str to str
+        Zie :func:`make_kuma_push_handlers`. Leeg of ``None`` betekent: uit.
+
+    Returns
+    -------
+    bool
+        ``True`` als de handlers zijn aangesloten, ``False`` als er geen
+        bruikbare URL in de mapping staat.
+    """
+    if not any(url and isinstance(url, str) for url in dict(urls or {}).values()):
+        return False
+    from celery.signals import task_failure, task_success
+
+    bij_succes, bij_fout = make_kuma_push_handlers(urls)
+
+    # weak=False: de handlers zijn lokale functies; met een zwakke verwijzing
+    # ruimt de garbage collector ze op en pusht er niets meer.
+    task_success.connect(bij_succes, weak=False, dispatch_uid="rgs_kuma_push_succes")
+    task_failure.connect(bij_fout, weak=False, dispatch_uid="rgs_kuma_push_fout")
+    return True
 
 
 def silence_http_loggers():
@@ -623,6 +789,7 @@ def init_sentry(
     task_rate=1.0,
     *,
     celery=False,
+    sentry_crons=False,
     redact_kuma=False,
     health_paths=HEALTH_PATHS,
     unsampled_tasks=(),
@@ -641,13 +808,18 @@ def init_sentry(
     web_rate, task_rate : float, optional
         Zie :func:`make_traces_sampler`.
     celery : bool, optional
-        Voeg Sentry's ``CeleryIntegration`` toe (default ``False``). In een
-        omgeving uit :data:`EPHEMERAL_ENVIRONMENTS` worden dan geen
-        beat-cron-monitors aangemaakt. Een app op Procrastinate laat dit uit
-        en hangt :func:`sentry_task_middleware` op.
+        Voeg Sentry's ``CeleryIntegration`` toe (default ``False``). Een app op
+        Procrastinate laat dit uit en hangt :func:`sentry_task_middleware` op.
+    sentry_crons : bool, optional
+        Laat de ``CeleryIntegration`` elke beat-taak als cron-monitor in Sentry
+        aanmaken (default ``False``). Alleen van belang met ``celery=True``; in
+        een omgeving uit :data:`EPHEMERAL_ENVIRONMENTS` blijft het uit. Sentry
+        rekent per monitor af; de bewaking per taak kan ook via Uptime Kuma
+        (:func:`connect_kuma_push`).
     redact_kuma : bool, optional
-        Haal de Kuma push-URL (setting ``KUMA_HEARTBEAT_URL``) uit elk event
-        en elke breadcrumb (default ``False``).
+        Haal de Kuma push-URL's (settings ``KUMA_HEARTBEAT_URL`` en
+        ``KUMA_PUSH_URLS``) uit elk event en elke breadcrumb (default
+        ``False``).
     health_paths, unsampled_tasks : optional
         Zie :func:`make_traces_sampler`.
 
@@ -668,7 +840,9 @@ def init_sentry(
     if celery:
         from sentry_sdk.integrations.celery import CeleryIntegration
 
-        integrations.append(CeleryIntegration(monitor_beat_tasks=environment not in EPHEMERAL_ENVIRONMENTS))
+        integrations.append(
+            CeleryIntegration(monitor_beat_tasks=sentry_crons and environment not in EPHEMERAL_ENVIRONMENTS)
+        )
     # Expliciet, al is dit de default: INFO+ wordt breadcrumb (context bij een
     # error), pas ERROR wordt een event. Het per-module logniveau (LOG_LEVELS)
     # bepaalt dus ook wat Sentry ziet.

@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-15
+
+### Changed
+- **`init_sentry(celery=True)` maakt geen cron-monitors in Sentry meer aan.**
+  `monitor_beat_tasks` staat alleen nog aan met de nieuwe parameter
+  `sentry_crons=True` (en nog steeds nooit in `preview`). Sentry rekent per
+  monitor af. **Actie voor een consumer die de monitors wil houden:**
+  `sentry_crons=True` meegeven. Wie overstapt naar Uptime Kuma verwijdert de
+  bestaande monitors daarna met de hand in Sentry; ze komen niet meer terug.
+
+### Added
+- **Push per Celery-taak naar Uptime Kuma** (`observability.connect_kuma_push`).
+  Neemt een mapping `{taaknaam: push-URL}` aan (taaknaam = `task.name`) en
+  hangt handlers aan `task_success` en `task_failure`: na een geslaagde run
+  `status=up&msg=OK`, na een fout `status=down&msg=<exceptieklasse>`. Eén
+  poging, timeout 5 s; een mislukte push logt een waarschuwing zonder de URL en
+  laat de taak nooit falen. Een lege mapping of een taak die er niet in staat
+  betekent geen push. Losse bouwstenen: `kuma_push` en
+  `make_kuma_push_handlers`.
+- **Redactie van meerdere push-URL's.** `redact_kuma_url` (en dus
+  `before_send_redacted` en `before_breadcrumb`) maskeert naast
+  `KUMA_HEARTBEAT_URL` ook elke URL uit de setting `KUMA_PUSH_URLS`. De app zet
+  daar dezelfde mapping in die naar `connect_kuma_push` gaat.
+
 ## [0.22.0] - 2026-12-13
 
 ### Added

@@ -27,8 +27,11 @@ from rgs_django_utils.observability import (
     before_send,
     before_send_redacted,
     build_logging_config,
+    connect_kuma_push,
     init_sentry,
     is_interactive_shell,
+    kuma_push,
+    make_kuma_push_handlers,
     make_traces_sampler,
     parse_log_levels,
     redact_kuma_url,
@@ -360,7 +363,7 @@ def test_init_sentry_geeft_de_sampler_instellingen_door(monkeypatch):
     assert sampler({"transaction_context": {"op": TASK_OP, "name": "app.tasks.heartbeat"}}) == 0.0
 
 
-def _init_met_celery(monkeypatch, environment):
+def _init_met_celery(monkeypatch, environment, **kwargs):
     """Draai ``init_sentry(celery=True)`` met een nagemaakte CeleryIntegration.
 
     ``sentry_sdk.integrations.celery`` importeert Celery zelf; dat pakket hoort
@@ -369,7 +372,9 @@ def _init_met_celery(monkeypatch, environment):
     nep = types.ModuleType("sentry_sdk.integrations.celery")
     nep.CeleryIntegration = mock.Mock(name="CeleryIntegration")
     monkeypatch.setitem(sys.modules, "sentry_sdk.integrations.celery", nep)
-    _, sdk_init = _init(monkeypatch, argv=("celery", "-A", "thissite", "beat"), environment=environment, celery=True)
+    _, sdk_init = _init(
+        monkeypatch, argv=("celery", "-A", "thissite", "beat"), environment=environment, celery=True, **kwargs
+    )
     return nep.CeleryIntegration, sdk_init
 
 
@@ -386,8 +391,15 @@ def test_init_sentry_met_celery_zet_de_integratie_tussen_django_en_logging(monke
 )
 def test_beat_monitors_alleen_in_langlevende_omgevingen(monkeypatch, environment, verwacht):
     """In ``preview`` blijven na het opruimen anders missed check-ins achter."""
-    celery_integration, _ = _init_met_celery(monkeypatch, environment)
+    celery_integration, _ = _init_met_celery(monkeypatch, environment, sentry_crons=True)
     assert celery_integration.call_args.kwargs["monitor_beat_tasks"] is verwacht
+
+
+@pytest.mark.parametrize("environment", ["preview", "dev", "staging", "prod"])
+def test_beat_monitors_staan_standaard_uit(monkeypatch, environment):
+    """Zonder ``sentry_crons=True`` maakt de SDK nergens cron-monitors aan."""
+    celery_integration, _ = _init_met_celery(monkeypatch, environment)
+    assert celery_integration.call_args.kwargs["monitor_beat_tasks"] is False
 
 
 # ── Procrastinate-middleware ────────────────────────────────────────────────
@@ -626,3 +638,182 @@ def test_redact_stopt_bij_een_zeer_diepe_nesting():
     while isinstance(niveau, dict):  # iteratief aflopen: repr zou zelf diep recursen
         niveau = niveau["n"]
     assert niveau == "[te diep genest]"
+
+
+# ── Meerdere push-URL's (KUMA_PUSH_URLS) niet in Sentry ─────────────────────
+
+PUSH_URLS = {
+    "app.tasks.dagelijks": "https://kuma.example/api/push/TOKENDAGELIJKS",
+    "app.tasks.wekelijks": "https://kuma.example/api/push/TOKENWEKELIJKS?status=up",
+}
+
+
+def test_redact_haalt_alle_urls_uit_de_mapping_weg():
+    event = {"a": f"GET {PUSH_URLS['app.tasks.dagelijks']}", "b": ["token TOKENWEKELIJKS in een fouttekst"]}
+    with override_settings(KUMA_PUSH_URLS=PUSH_URLS):
+        resultaat = redact_kuma_url(event)
+    assert "TOKENDAGELIJKS" not in repr(resultaat)
+    assert "TOKENWEKELIJKS" not in repr(resultaat)
+
+
+def test_redact_combineert_heartbeat_en_mapping():
+    event = {"a": KUMA_URL, "b": PUSH_URLS["app.tasks.wekelijks"]}
+    with override_settings(KUMA_HEARTBEAT_URL=KUMA_URL, KUMA_PUSH_URLS=PUSH_URLS):
+        resultaat = redact_kuma_url(event)
+    assert resultaat == {"a": "[kuma-heartbeat-url]", "b": "[kuma-heartbeat-url]"}
+
+
+@pytest.mark.parametrize("waarde", [None, "", "geen-mapping", ["https://kuma.example/api/push/TOKENLIJST"], {}])
+def test_redact_negeert_een_ongeldige_of_lege_mapping(waarde):
+    event = {"tekst": "niets te verbergen"}
+    with override_settings(KUMA_HEARTBEAT_URL="", KUMA_PUSH_URLS=waarde):
+        assert redact_kuma_url(event) == {"tekst": "niets te verbergen"}
+
+
+def test_redact_slaat_lege_en_niet_string_waarden_in_de_mapping_over():
+    event = {"a": PUSH_URLS["app.tasks.dagelijks"]}
+    with override_settings(KUMA_PUSH_URLS={"x": "", "y": 12, **PUSH_URLS}):
+        assert redact_kuma_url(event) == {"a": "[kuma-heartbeat-url]"}
+
+
+def test_before_send_redacted_redigeert_ook_de_mapping():
+    event = {"logentry": {"message": PUSH_URLS["app.tasks.dagelijks"]}}
+    with override_settings(KUMA_PUSH_URLS=PUSH_URLS):
+        resultaat = before_send_redacted(event, {})
+        crumb = before_breadcrumb({"data": {"url": PUSH_URLS["app.tasks.wekelijks"]}}, {})
+    assert "TOKENDAGELIJKS" not in repr(resultaat)
+    assert "TOKENWEKELIJKS" not in repr(crumb)
+
+
+# ── kuma_push ───────────────────────────────────────────────────────────────
+
+
+class _Antwoord:
+    def __init__(self, status=200):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_kuma_push_stuurt_status_en_msg_met_timeout():
+    with mock.patch("urllib.request.urlopen", return_value=_Antwoord()) as urlopen:
+        assert kuma_push("https://kuma.example/api/push/TOKEN1234", "up", "OK") is True
+    (doel,), kwargs = urlopen.call_args
+    assert doel == "https://kuma.example/api/push/TOKEN1234?status=up&msg=OK"
+    assert kwargs == {"timeout": observability.KUMA_PUSH_TIMEOUT}
+
+
+def test_kuma_push_vervangt_een_bestaande_query():
+    with mock.patch("urllib.request.urlopen", return_value=_Antwoord()) as urlopen:
+        kuma_push("https://kuma.example/api/push/TOKEN1234?status=up&msg=OK&ping=", "down", "ValueError")
+    assert urlopen.call_args.args[0] == "https://kuma.example/api/push/TOKEN1234?status=down&msg=ValueError"
+
+
+def test_kuma_push_kort_de_msg_in_en_codeert_hem():
+    with mock.patch("urllib.request.urlopen", return_value=_Antwoord()) as urlopen:
+        kuma_push("https://kuma.example/api/push/TOKEN1234", "down", "a&b " + "x" * 500)
+    query = urlopen.call_args.args[0].split("?", 1)[1]
+    assert query.startswith("status=down&msg=a%26b+")
+    assert query.count("x") == observability.KUMA_PUSH_MSG_MAX - len("a&b ")
+
+
+@pytest.mark.parametrize("fout", [TimeoutError("timed out"), OSError("geen netwerk"), ValueError("raar")])
+def test_kuma_push_faalt_nooit_en_logt_zonder_url(fout, caplog):
+    with mock.patch("urllib.request.urlopen", side_effect=fout), caplog.at_level(logging.WARNING):
+        assert kuma_push("https://kuma.example/api/push/TOKEN1234", "up", "OK") is False
+    assert "Kuma-push (up) mislukt" in caplog.text
+    assert "TOKEN1234" not in caplog.text
+
+
+def test_kuma_push_meldt_een_niet_2xx_als_mislukt():
+    with mock.patch("urllib.request.urlopen", return_value=_Antwoord(status=302)):
+        assert kuma_push("https://kuma.example/api/push/TOKEN1234", "up", "OK") is False
+
+
+@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://kuma.example/x", "geen-url", ""])
+def test_kuma_push_weigert_een_ander_schema(url):
+    with mock.patch("urllib.request.urlopen") as urlopen:
+        assert kuma_push(url, "up", "OK") is False
+    urlopen.assert_not_called()
+
+
+# ── Celery-handlers voor de push per taak ───────────────────────────────────
+
+
+class _Taak:
+    def __init__(self, name):
+        self.name = name
+
+
+def test_handler_pusht_up_na_een_geslaagde_taak():
+    bij_succes, _ = make_kuma_push_handlers(PUSH_URLS)
+    with mock.patch.object(observability, "kuma_push") as push:
+        bij_succes(sender=_Taak("app.tasks.dagelijks"), result=None)
+    push.assert_called_once_with(PUSH_URLS["app.tasks.dagelijks"], "up", "OK")
+
+
+def test_handler_pusht_down_met_de_exceptieklasse_na_een_fout():
+    _, bij_fout = make_kuma_push_handlers(PUSH_URLS)
+    with mock.patch.object(observability, "kuma_push") as push:
+        bij_fout(sender=_Taak("app.tasks.dagelijks"), exception=KeyError("geheim detail"), task_id="1")
+    push.assert_called_once_with(PUSH_URLS["app.tasks.dagelijks"], "down", "KeyError")
+
+
+@pytest.mark.parametrize("sender", [_Taak("app.tasks.onbekend"), None, object()])
+def test_handler_pusht_niet_voor_een_taak_buiten_de_mapping(sender):
+    bij_succes, bij_fout = make_kuma_push_handlers(PUSH_URLS)
+    with mock.patch.object(observability, "kuma_push") as push:
+        bij_succes(sender=sender)
+        bij_fout(sender=sender, exception=ValueError())
+    push.assert_not_called()
+
+
+@pytest.mark.parametrize("urls", [None, {}, {"app.tasks.dagelijks": ""}])
+def test_handler_pusht_niet_met_een_lege_mapping(urls):
+    bij_succes, bij_fout = make_kuma_push_handlers(urls)
+    with mock.patch.object(observability, "kuma_push") as push:
+        bij_succes(sender=_Taak("app.tasks.dagelijks"))
+        bij_fout(sender=_Taak("app.tasks.dagelijks"), exception=ValueError())
+    push.assert_not_called()
+
+
+def test_een_push_timeout_laat_de_taak_niet_falen():
+    """De handler gooit niet, ook niet als Kuma niet antwoordt."""
+    bij_succes, bij_fout = make_kuma_push_handlers(PUSH_URLS)
+    with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
+        bij_succes(sender=_Taak("app.tasks.dagelijks"))
+        bij_fout(sender=_Taak("app.tasks.dagelijks"), exception=ValueError())
+
+
+def _nep_celery_signals(monkeypatch):
+    """Zet een nagemaakt ``celery.signals`` neer; Celery hoort niet in de testomgeving."""
+    signals = types.ModuleType("celery.signals")
+    signals.task_success = mock.Mock(name="task_success")
+    signals.task_failure = mock.Mock(name="task_failure")
+    monkeypatch.setitem(sys.modules, "celery", types.ModuleType("celery"))
+    monkeypatch.setitem(sys.modules, "celery.signals", signals)
+    return signals
+
+
+def test_connect_kuma_push_sluit_beide_signalen_aan(monkeypatch):
+    signals = _nep_celery_signals(monkeypatch)
+    assert connect_kuma_push(PUSH_URLS) is True
+    for signaal in (signals.task_success, signals.task_failure):
+        assert signaal.connect.call_count == 1
+        assert signaal.connect.call_args.kwargs["weak"] is False
+    bij_succes = signals.task_success.connect.call_args.args[0]
+    with mock.patch.object(observability, "kuma_push") as push:
+        bij_succes(sender=_Taak("app.tasks.wekelijks"))
+    push.assert_called_once_with(PUSH_URLS["app.tasks.wekelijks"], "up", "OK")
+
+
+@pytest.mark.parametrize("urls", [None, {}, {"app.tasks.dagelijks": ""}])
+def test_connect_kuma_push_doet_niets_zonder_urls(monkeypatch, urls):
+    signals = _nep_celery_signals(monkeypatch)
+    assert connect_kuma_push(urls) is False
+    signals.task_success.connect.assert_not_called()
+    signals.task_failure.connect.assert_not_called()
