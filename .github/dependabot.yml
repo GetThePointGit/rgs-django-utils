@@ -13,7 +13,7 @@ updates:
       - /packages/rgs-django-utils
       - /packages/rgs-django-spatial
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 3
     groups:
       pip:
@@ -25,7 +25,7 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 3
     groups:
       github-actions:
