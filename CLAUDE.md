@@ -28,10 +28,12 @@ projects (`waterworks`, `urbanworks`, …) get their own `CLAUDE.md`.
 
 ## Workflow
 
-- **Branch first.** Never edit on `main`. Use `git switch -c <name>`
-  (or the `using-git-worktrees` skill) before making changes.
-- **Don't push autonomously.** Local commits only; `git push`,
-  `gh pr create`, and tag pushes need explicit user confirmation.
+- **Branch first.** Never edit on `main`. Work in a separate git worktree
+  (skill `superpowers:using-git-worktrees`); the main checkout stays on `main`.
+- **Push once, when done.** Commit locally while working. When the task is
+  finished and tests and `pixi run quality` pass, push and run `gh pr create`
+  in one go; no separate confirmation needed. Tag pushes and merges need an
+  explicit request from the user.
 - **Quality gate = `pixi run quality`.** Runs `pre-commit run
   --all-files`, which is the exact set of checks CI runs via
   `tox -e quality`. Don't invoke raw `ruff` for "is this clean?" —

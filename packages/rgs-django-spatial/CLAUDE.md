@@ -18,7 +18,8 @@ De functionele uitleg staat in `README.md`; lees die vóór je aan rechten of sc
 - **Eerst een branch.** Nooit op `main`. Werk in een eigen git-worktree: de backends van de consumers
   gebruiken deze repo als editable path-dep (`../../rgs-django-utils/packages/rgs-django-spatial`),
   dus de hoofdcheckout blijft op `main` staan.
-- **Niet zelfstandig pushen.** Alleen lokale commits; `git push`, `gh pr create` en tags op opdracht.
+- **Pushen als het werk af is.** Tijdens het werk alleen lokale commits. Is de taak af en zijn tests en
+  `pixi run quality` groen, dan push je en maak je direct de PR. Tags en mergen alleen op opdracht.
   Mergen gaat met squash: de PR-titel wordt het commit-onderwerp.
 - **Lint zoals CI:** `pixi run quality` (pre-commit over de hele repo, ruff 0.16.3).
   Herstellen: `pixi run style`. De kernregels staan in `ruff-gedeeld.toml`, een kopie
