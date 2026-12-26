@@ -293,7 +293,7 @@ jobs:
   test-ok:
     # Verplichte check. Overgeslagen telt bij GitHub als geslaagd, dus in een
     # draft heet hij anders en blijft de verplichte naam openstaan.
-    name: ${{ (github.event.pull_request.draft) && 'test-ok [draft]' || 'test-ok' }}
+    name: "test-ok${{ github.event.pull_request.draft && ' [draft]' || '' }}"
     # Eén vaste checknaam over alle jobs heen: de ruleset op main eist alleen
     # deze check (waterworks#1013). always(): bij een gefaalde of geannuleerde
     # job wordt deze job rood in plaats van overgeslagen; een overgeslagen
