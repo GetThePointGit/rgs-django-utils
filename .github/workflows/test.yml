@@ -18,6 +18,8 @@ on:
   push:
     branches: [ main, master ]
   pull_request:
+    # Een draft-PR slaat de zware jobs over; "Ready for review" start ze.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - '**'
   schedule:
@@ -35,6 +37,7 @@ jobs:
   # (alleen documentatie in de root) slaat de testjobs over; `test-ok` rekent
   # een overgeslagen testjob dan goed.
   changes:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -232,6 +235,7 @@ jobs:
 
   # pre-commit over de hele repo, dus ruff (lint en format) voor beide pakketten.
   run_quality_tests:
+    if: ${{ !github.event.pull_request.draft }}
     name: Quality tests
     runs-on: ${{ matrix.os }}
     strategy:
@@ -264,6 +268,7 @@ jobs:
           tox
 
   dev-config:
+    if: ${{ !github.event.pull_request.draft }}
     # Gedeelde dev-config-afspraken (ruff-kopie, editorconfig, Dependabot) uit
     # GetThePointGit/rgs-dev-config; zie docs/dependencies.md daar. Deze repo is
     # publiek en mag de herbruikbare workflow dev-config-check.yml uit die
@@ -286,11 +291,14 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GH_PAT_RGS_LIBS }}
 
   test-ok:
+    # Verplichte check. Overgeslagen telt bij GitHub als geslaagd, dus in een
+    # draft heet hij anders en blijft de verplichte naam openstaan.
+    name: "test-ok${{ github.event.pull_request.draft && ' [draft]' || '' }}"
     # Eén vaste checknaam over alle jobs heen: de ruleset op main eist alleen
     # deze check (waterworks#1013). always(): bij een gefaalde of geannuleerde
     # job wordt deze job rood in plaats van overgeslagen; een overgeslagen
     # check telt voor de ruleset als groen.
-    if: always()
+    if: always() && !github.event.pull_request.draft
     needs: [changes, gitleaks, run_unittest_tests, spatial_tests, run_quality_tests, dev-config]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
